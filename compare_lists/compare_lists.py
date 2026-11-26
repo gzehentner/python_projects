@@ -86,11 +86,19 @@ def read_csv_list(
     skipped_lines: list[str] | None = None,
     require_numeric_first_column: bool = True,
 ) -> list[dict]:
-    """Read a CSV file that contains 'Nachname', 'Vorname' and a street column.
+    """Read a CSV or XLSX file containing Nachname, Vorname and a street column.
 
     Encoding is tried as UTF-8-with-BOM first, then Latin-1 as a fallback
     (common for files exported from German-language systems).
     """
+    if Path(filepath).suffix.casefold() == ".xlsx":
+        return read_xlsx_list(
+            filepath,
+            street_column=street_column,
+            skipped_lines=skipped_lines,
+            require_numeric_first_column=require_numeric_first_column,
+        )
+
     encodings = ("utf-8-sig", "cp1252", "latin-1")
     for encoding in encodings:
         try:
@@ -109,7 +117,9 @@ def read_csv_list(
                 rows = list(csv.reader(fh, dialect=dialect))
                 street_aliases = {street_column}
                 if street_column.casefold().startswith("stra"):
-                    street_aliases.update({"Straße", "Straße, Nr."})
+                    street_aliases.update(
+                        {"Straße", "Straße, Nr.", "Strasse", "Strasse, Nr.", "Stra�e", "Stra�e, Nr."}
+                    )
 
                 header_index = None
                 fields: list[str] = []
@@ -178,6 +188,111 @@ def read_csv_list(
             continue
     print(f"Error: Could not decode '{filepath}' with {encodings}.", file=sys.stderr)
     sys.exit(1)
+
+
+def read_xlsx_list(
+    filepath: str,
+    street_column: str = "Straße",
+    skipped_lines: list[str] | None = None,
+    require_numeric_first_column: bool = True,
+) -> list[dict]:
+    """Read the active worksheet of an XLSX file."""
+    try:
+        from openpyxl import load_workbook
+    except ImportError:
+        print(
+            "Error: XLSX input requires openpyxl. "
+            "Install it with 'pip install -r requirements.txt'.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
+    workbook = load_workbook(filepath, read_only=True, data_only=True)
+    rows = list(workbook.active.iter_rows(values_only=True))
+    workbook.close()
+
+    street_aliases = {street_column}
+    if street_column.casefold().startswith("stra"):
+        street_aliases.update(
+            {"Straße", "Straße, Nr.", "Strasse", "Strasse, Nr.", "Stra�e", "Stra�e, Nr."}
+        )
+
+    header_index = None
+    fields: list[str] = []
+    for index, candidate in enumerate(rows):
+        candidate_fields = [
+            "" if value is None else str(value).strip()
+            for value in candidate
+        ]
+        if (
+            "Nachname" in candidate_fields
+            and "Vorname" in candidate_fields
+            and street_aliases.intersection(candidate_fields)
+        ):
+            header_index = index
+            fields = candidate_fields
+            break
+
+    if header_index is None:
+        print(
+            f"Warning: XLSX file '{filepath}' does not contain 'Nachname', "
+            f"'Vorname' and/or '{street_column}' columns.",
+            file=sys.stderr,
+        )
+        return []
+
+    if skipped_lines is not None:
+        for line_number, row in enumerate(rows[:header_index], start=1):
+            skipped_lines.append(
+                f"{filepath} (Zeile {line_number}): "
+                + ";".join("" if value is None else str(value) for value in row)
+            )
+
+    field_positions = {
+        field: position for position, field in enumerate(fields) if field
+    }
+    street_field = next(field for field in fields if field in street_aliases)
+    pnr_position = next(
+        (
+            field_positions[name]
+            for name in ("PNr", "Personalnummer", "Mitgl-Nr")
+            if name in field_positions
+        ),
+        0,
+    )
+
+    members: list[dict] = []
+    for line_number, values in enumerate(
+        rows[header_index + 1 :], start=header_index + 2
+    ):
+        first_column = "" if not values else str(values[0]).strip() if values[0] is not None else ""
+        if require_numeric_first_column and not first_column.isdecimal():
+            if skipped_lines is not None:
+                skipped_lines.append(
+                    f"{filepath} (Zeile {line_number}): "
+                    + ";".join("" if value is None else str(value) for value in values)
+                )
+            continue
+
+        def value_at(position: int) -> str:
+            if position >= len(values) or values[position] is None:
+                return ""
+            return str(values[position]).strip()
+
+        nachname = value_at(field_positions["Nachname"])
+        vorname = value_at(field_positions["Vorname"])
+        strasse = value_at(field_positions[street_field])
+        pnr = value_at(pnr_position)
+        if nachname or vorname or strasse:
+            members.append(
+                {
+                    "Nachname": nachname,
+                    "Vorname": vorname,
+                    "Straße": strasse,
+                    "PNr": pnr,
+                }
+            )
+    return members
 
 
 # ---------------------------------------------------------------------------
@@ -431,20 +546,20 @@ def _write_header_log(skipped_lines: list[str], path: Path) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(
         description=(
-            "Compare two member lists (CSV and CSV) by Nachname, Vorname and Straße. "
+            "Compare two member lists (CSV/XLSX) by Nachname, Vorname and Straße. "
             "Produces five result CSV files."
         )
     )
     parser.add_argument(
         "csv_file1",
         help=(
-            "Source list 1: CSV file with Nachname, Vorname and Straße columns. "
+            "Source list 1: CSV/XLSX file with Nachname, Vorname and Straße columns. "
             "Preamble and repeated headers are ignored automatically."
         ),
     )
     parser.add_argument(
         "csv_file2",
-        help="Source list 2: CSV file with Nachname, Vorname and Postanschrift2 columns",
+        help="Source list 2: CSV/XLSX file with Nachname, Vorname and Postanschrift2 columns",
     )
     parser.add_argument(
         "--output-dir",
@@ -459,7 +574,7 @@ def main() -> None:
     skipped_lines: list[str] = []
 
     # --- Read ---
-    print(f"Lese CSV-Datei 1: {args.csv_file1}")
+    print(f"Lese Datei 1: {args.csv_file1}")
     list1 = read_csv_list(
         args.csv_file1,
         street_column="Straße",
@@ -467,7 +582,7 @@ def main() -> None:
     )
     print(f"  {len(list1)} Einträge gefunden")
 
-    print(f"Lese CSV-Datei 2: {args.csv_file2}")
+    print(f"Lese Datei 2: {args.csv_file2}")
     list2 = read_csv_list(
         args.csv_file2,
         street_column="Postanschrift2",
@@ -484,9 +599,9 @@ def main() -> None:
     similar_entries = _find_similar_entries(only_in_1, only_in_2, max_distance=4)
 
     # --- Print to terminal ---
-    _print_section("Nur in Liste 1 (CSV)", only_in_1)
-    _print_section("Nur in Liste 2 (CSV)", only_in_2)
     _print_section("In beiden Listen", in_both)
+    _print_section("Nur in Liste 1", only_in_1)
+    _print_section("Nur in Liste 2", only_in_2)
     _print_street_diff_section(
         "Gleicher Name in beiden Listen, aber unterschiedliche Straße",
         same_name_different_street,

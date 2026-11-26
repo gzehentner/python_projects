@@ -1,6 +1,6 @@
 # compare_lists
 
-Vergleicht zwei Mitgliederlisten im CSV-Format anhand von **Vorname**, **Nachname** und **Straße** und gibt fuenf Ergebnislisten aus.
+Vergleicht zwei Mitgliederlisten im CSV- oder XLSX-Format anhand von **Vorname**, **Nachname** und **Straße** und gibt fuenf Ergebnislisten aus.
 
 ## Ergebnisse
 
@@ -21,11 +21,11 @@ pip install -r requirements.txt
 
 ## Eingabedateien
 
-### Liste 1 – CSV-Datei
+### Liste 1 – CSV-/XLSX-Datei
 
 Die CSV-Datei muss eine Kopfzeile mit den Spalten **`Nachname`**, **`Vorname`** und **`Straße`** enthalten (in beliebiger Reihenfolge, weitere Spalten werden ignoriert).
 
-### Liste 2 – CSV-Datei
+### Liste 2 – CSV-/XLSX-Datei
 
 Die CSV-Datei muss eine Kopfzeile mit den Spalten **`Nachname`**, **`Vorname`** und **`Postanschrift2`** enthalten (in beliebiger Reihenfolge, weitere Spalten werden ignoriert).
 
@@ -41,8 +41,9 @@ Quelldatei und Zeilennummer in `header.log` im Ausgabeordner protokolliert; die
 Logdatei wird bei jedem Programmstart neu geschrieben. Liste 2 wird nicht nach
 einer numerischen ersten Spalte gefiltert, da dort die PK-Kennung stehen kann.
 
-Unterstützte Encodings: UTF-8 (mit oder ohne BOM), CP1252, Latin-1.
-Das Trennzeichen wird automatisch erkannt (z. B. `,` oder `;`).
+Für CSV-Eingaben werden UTF-8 (mit oder ohne BOM), CP1252 und Latin-1 unterstützt.
+Das Trennzeichen wird automatisch erkannt (z. B. `,` oder `;`). Für XLSX wird das
+aktive Tabellenblatt verwendet.
 
 Die Ausgabedateien werden als **UTF-8 mit BOM** gespeichert, damit Umlaute in Excel unter Windows korrekt angezeigt werden.
 
@@ -68,7 +69,7 @@ options:
 ### Beispiel
 
 ```bash
-python compare_lists.py bank.csv ame.csv --output-dir ergebnisse/
+python compare_lists.py bank.xlsx ame.csv --output-dir ergebnisse/
 ```
 
 Der Vergleich erfolgt **groß-/kleinschreibungsunabhängig** auf der Kombination (Nachname, Vorname, Straße).

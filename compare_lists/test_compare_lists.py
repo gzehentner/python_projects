@@ -135,5 +135,40 @@ class RepeatedHeaderTest(unittest.TestCase):
         self.assertEqual(len(members), 1)
         self.assertEqual(members[0]["PNr"], "42")
 
+
+class XlsxInputTest(unittest.TestCase):
+    def test_xlsx_list_is_read_and_repeated_headers_are_skipped(self):
+        try:
+            from openpyxl import Workbook
+        except ImportError:
+            self.skipTest("openpyxl is not installed")
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "members.xlsx"
+            workbook = Workbook()
+            sheet = workbook.active
+            sheet.append(["Export"])
+            sheet.append(["Mitgl-Nr", "Nachname", "Vorname", "Straße, Nr."])
+            sheet.append([100, "Meyer", "Anna", "Hauptstraße 1"])
+            sheet.append(["Mitgl-Nr", "Nachname", "Vorname", "Straße, Nr."])
+            sheet.append([101, "Schmidt", "Berta", "Nebenweg 2"])
+            workbook.save(path)
+            workbook.close()
+
+            skipped_lines: list[str] = []
+            members = read_csv_list(
+                str(path),
+                skipped_lines=skipped_lines,
+            )
+
+        self.assertEqual(
+            [(entry["PNr"], entry["Nachname"], entry["Straße"]) for entry in members],
+            [
+                ("100", "Meyer", "Hauptstraße 1"),
+                ("101", "Schmidt", "Nebenweg 2"),
+            ],
+        )
+        self.assertEqual(len(skipped_lines), 2)
+
 if __name__ == "__main__":
     unittest.main()
